@@ -34,9 +34,23 @@
         { colour: '20, 126, 251', phase: 4.2, amp: 0.08, freq: 1.4, width: 55, y: 0.58 },
       ];
 
+      // The picture is nothing but soft, low-frequency blur, so it is drawn at an
+      // eighth of display resolution and CSS scales it up: a blur upscaled looks
+      // the same as one drawn full size, with 1/64 of the pixels to fill. Blurring
+      // a full-size canvas every frame kept a whole CPU core busy.
+      const SCALE = 1 / 8;
+      // A canvas filter's blur is in canvas pixels (the transform does not scale
+      // it), so it shrinks with the canvas: 28px at full resolution, as before.
+      const BLUR = `blur(${28 * SCALE}px)`;
+      // Slow drift needs no more than 30fps. Speed is per second, matching the
+      // old 0.004 per frame at 60Hz, so it no longer depends on the refresh rate.
+      const FRAME_MS = 1000 / 30;
+      const SPEED = 0.24 / 1000;
+
       let width = 0;
       let height = 0;
-      let frame = 0;
+      let t = 0;
+      let last = 0;
       let running = false;
 
       const resize = () => {
@@ -44,9 +58,10 @@
         const rect = canvas.getBoundingClientRect();
         width = rect.width;
         height = rect.height;
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        canvas.width = Math.max(1, Math.round(width * dpr * SCALE));
+        canvas.height = Math.max(1, Math.round(height * dpr * SCALE));
+        // Map CSS pixels onto the small canvas exactly, whatever the rounding did.
+        ctx.setTransform(canvas.width / (width || 1), 0, 0, canvas.height / (height || 1), 0, 0);
       };
 
       const draw = (t: number) => {
@@ -63,7 +78,7 @@
           ctx.strokeStyle = gradient;
           ctx.lineWidth = ribbon.width;
           ctx.lineCap = 'round';
-          ctx.filter = 'blur(28px)';
+          ctx.filter = BLUR;
 
           ctx.beginPath();
           for (let x = 0; x <= width; x += 12) {
@@ -82,16 +97,21 @@
         ctx.globalCompositeOperation = 'source-over';
       };
 
-      const loop = () => {
+      const loop = (now: number) => {
         if (!running) return;
-        frame += 1;
-        draw(frame * 0.004);
         requestAnimationFrame(loop);
+        // Skip frames to hold about 30fps; the slack absorbs rAF timing jitter.
+        if (now - last < FRAME_MS - 2) return;
+        // Clamped, so a stalled tab resumes the drift rather than jumping it.
+        t += Math.min(now - last, 100) * SPEED;
+        last = now;
+        draw(t);
       };
 
       const start = () => {
         if (running || reduceMotion.matches) return;
         running = true;
+        last = performance.now();
         requestAnimationFrame(loop);
       };
       const stop = () => {
@@ -112,7 +132,7 @@
 
       window.addEventListener('resize', () => {
         resize();
-        draw(frame * 0.004);
+        draw(t);
       });
 
       // Honour a change of preference without a reload.
